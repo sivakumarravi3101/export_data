@@ -11,7 +11,7 @@ public static class ODataQueryExtensions
     {
         const int DefaultPageSize = 20;
         const int MaxPageSize = 100;
-        const int MaxSkip = 10000;
+        const int MaxSkip = 50000;
         var query = request.Query;
 
         // ---------- Validate pagination inputs ----------

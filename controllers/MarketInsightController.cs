@@ -2,6 +2,7 @@ using AutoMapper;
 using AutoMapper.QueryableExtensions;
 using Community.OData.Linq;
 using ExportStatistics.Data;
+using ExportStatistics.Data.Entities;
 using ExportStatistics.Data.Models;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -27,19 +28,20 @@ public class MarketInsightApicontroller : ControllerBase
     /// <param name="hscode"></param>
     /// <returns></returns>
     [HttpGet("export-demand/{hscode}")]
-    public async Task<IActionResult> GetExportDemand(string hscode)
+    public async Task<IActionResult> GetExportDemand(string hscode, [FromQuery] int? CountryId)
     {
         // Clean the input (remove dots if user types 22.07.10)
         var cleanHsCode = hscode.Replace(".", "");
 
         var product = await _dbContext.ExportProducts
-            .FirstOrDefaultAsync(p => p.HsCode == cleanHsCode);
+            .FirstOrDefaultAsync(p => p.HsCode == cleanHsCode && !p.IsDeleted);
 
         if (product == null) return NotFound(new { error = "HS Code not found." });
 
         var insights = await _dbContext.MarketInsights
             .Include(m => m.Country)
-            .Where(m => m.ProductId == product.Id && m.LastYearVolumeMt > 0 && m.AveragePriceMT > 0)
+            .Where(m => m.ProductId == product.Id && m.LastYearVolumeMt > 0 &&
+             m.AveragePriceMT > 0 && (!CountryId.HasValue || m.CountryId == CountryId.Value))
             .OrderByDescending(m => m.MarketShare)
             .Select(m => new MarketInsightDto
             {
@@ -61,13 +63,35 @@ public class MarketInsightApicontroller : ControllerBase
             .Select(g => new { Year = g.Key, ValueMillionUSD = Math.Round(g.Sum(x => x.Value), 2) })
             .OrderBy(g => g.Year)
             .ToListAsync();
+        var productHistory = await _dbContext.ExportStatistics
+         .Where(es => es.ProductId == product.Id && es.Year != "2026-27" && (!CountryId.HasValue || es.CountryId == CountryId.Value))
+            .GroupBy(es => es.Year)
+            .Select(g => new { Year = g.Key, ValueMillionUSD = Math.Round(g.Sum(x => x.Value), 2) })
+            .OrderBy(g => g.Year)
+            .ToListAsync();
+        if (insights.Count == 0 || history.Count == 0)
+        {
 
+            _dbContext.ErrorLogs.Add(new ErrorLog
+            {
+                Message = $"No market insights found for HS Code: {cleanHsCode}, CountryId: {CountryId}",
+                StackTrace = "MarketInsightController.GetExportDemand",
+                StatusCode = 404,
+                ActionName = nameof(GetExportDemand),
+                ControllerName = nameof(MarketInsightApicontroller),
+                CreatedAt = DateTime.UtcNow,
+                ExceptionType = "DataNotFoundException"
+            });
+            await _dbContext.SaveChangesAsync();
+            return NotFound(new { error = "No market insights found for the specified HS Code and Country." });
+        }
         return Ok(new
         {
             productName = product.Name,
             hsCode = product.HsCode,
             insights = insights,
             globalHistory = history,
+            productHistory = productHistory,
             metadata = new
             {
                 source = "APEDA (Agricultural and Processed Food Products Export Development Authority, India)",

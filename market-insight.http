@@ -26,3 +26,6 @@ GET {{ExportStatistics_HostAddress}}/market-insight/products?$filter=(contains(s
 GET {{ExportStatistics_HostAddress}}/market-insight/countries
 ####get categories
 GET {{ExportStatistics_HostAddress}}/market-insight/categories
+
+###get market-insight by hscode and countryId
+GET {{ExportStatistics_HostAddress}}/market-insight/export-demand/12099160?CountryId=8

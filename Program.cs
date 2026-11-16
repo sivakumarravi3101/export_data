@@ -3,27 +3,56 @@ using ExportStatistics.Data;
 using Microsoft.EntityFrameworkCore;
 using System.Threading.RateLimiting;
 using ExportStatistics.Helpers;
+using System.Security.Cryptography;
+using System.Text;
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
+
+var prerenderApiToken =
+    builder.Configuration["PRERENDER_API_TOKEN:secrets"];
+
 
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode =
         StatusCodes.Status429TooManyRequests;
 
-    options.AddPolicy("PublicReadApi", context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey:
-                context.Connection.RemoteIpAddress?.ToString()
-                ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
+    options.AddPolicy("PublicReadApi", httpContext =>
+    {
+        var suppliedToken =
+            httpContext.Request.Headers["X-Prerender-Token"].ToString();
+
+        var isPrerenderRequest = false;
+
+        if (!string.IsNullOrWhiteSpace(prerenderApiToken) &&
+            !string.IsNullOrEmpty(suppliedToken))
+        {
+            var expectedBytes = Encoding.UTF8.GetBytes(prerenderApiToken);
+            var suppliedBytes = Encoding.UTF8.GetBytes(suppliedToken);
+
+            isPrerenderRequest =
+                expectedBytes.Length == suppliedBytes.Length &&
+                CryptographicOperations.FixedTimeEquals(
+                    expectedBytes,
+                    suppliedBytes
+                );
+        }
+
+        var partitionKey = isPrerenderRequest
+            ? "trusted-prerender"
+            : $"public:{httpContext.Connection.RemoteIpAddress}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey,
+            _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = 60,
+                PermitLimit = isPrerenderRequest ? 180 : 60,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
                 AutoReplenishment = true
-            }));
+            });
+    });
 });
 builder.Services.AddCors(options =>
 {
